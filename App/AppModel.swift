@@ -29,7 +29,7 @@ enum FirmwareChoice: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .mios: return "mios-tft v1.5.0（米系主题）"
+        case .mios: return "mios-tft v1.6.0（米系主题）"
         case .stock: return "原厂 2.5.15 回滚包"
         case .custom: return "本地自定义固件"
         }
@@ -37,7 +37,7 @@ enum FirmwareChoice: String, CaseIterable, Identifiable {
 
     var shortTitle: String {
         switch self {
-        case .mios: return "米系 v1.5.0"
+        case .mios: return "米系 v1.6.0"
         case .stock: return "原厂回滚"
         case .custom: return "自定义"
         }
@@ -48,6 +48,24 @@ struct FirmwareAsset {
     let resourceName: String
     let expectedSize: Int
     let expectedSha256: String
+}
+
+enum BuiltinTheme: String, CaseIterable, Identifiable {
+    case eva = "eva_system01"
+    case bmw = "bmw_id8"
+    case ktm = "ktm_track_big"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .eva: return "EVA 战术蜂窝"
+        case .bmw: return "BMW iDrive 8"
+        case .ktm: return "KTM 赛道·大数字"
+        }
+    }
+
+    var fileLabel: String { "\(title) (\(rawValue).ntm)" }
 }
 
 /// App 沙盒 Documents（含 Inbox）里可直接导入的文件。
@@ -116,8 +134,8 @@ final class AppModel: ObservableObject {
     private var flashToken: CancelToken?
 
     static let miosAsset = FirmwareAsset(resourceName: "mios-tft",
-                                         expectedSize: 4_159_275,
-                                         expectedSha256: "a29eb79d56d0de860e9eb9a8d7d64fa762d1ccbc492ba877bde567b9669aa9f4")
+                                         expectedSize: 4_158_692,
+                                         expectedSha256: "b8b2cee6a099e95a2f774c8b3c428aee674e531a7a4fc8487e6d7f8c81feb1d1")
     static let stockAsset = FirmwareAsset(resourceName: "Stock_TFT_2.5.15_FullAB_Rollback",
                                           expectedSize: 3_995_664,
                                           expectedSha256: "5e1ad2ce64c94f03183f2679c8ab5abc6c83dca2040d34332291b1be55db0a6a")
@@ -127,7 +145,13 @@ final class AppModel: ObservableObject {
     }
     static var hasBundledMios: Bool { AppModel.bundledURL(miosAsset.resourceName, "bin") != nil }
     static var hasBundledStock: Bool { AppModel.bundledURL(stockAsset.resourceName, "bin") != nil }
-    static var hasBundledTheme: Bool { AppModel.bundledURL("eva_system01", "ntm") != nil }
+    static func hasBundledTheme(_ theme: BuiltinTheme) -> Bool {
+        AppModel.bundledURL(theme.rawValue, "ntm") != nil
+    }
+    static var availableBuiltinThemes: [BuiltinTheme] {
+        BuiltinTheme.allCases.filter { AppModel.hasBundledTheme($0) }
+    }
+    static var hasBundledTheme: Bool { !availableBuiltinThemes.isEmpty }
     var availableFirmwareChoices: [FirmwareChoice] {
         FirmwareChoice.allCases.filter { choice in
             switch choice {
@@ -168,16 +192,20 @@ final class AppModel: ObservableObject {
         }
         session.start()
         savedKeyCount = keyStore.count()
-        log("miosflasher iOS v1.5.0 初始化完成")
+        log("miosflasher iOS v1.6.0 初始化完成")
         log(AppModel.hasBundledMios
             ? "内置固件 #1: mios-tft.bin (\(AppModel.miosAsset.expectedSize) B)"
             : "未内置 mios-tft.bin，请从本地导入固件")
         log(AppModel.hasBundledStock
             ? "内置固件 #2: Stock_TFT_2.5.15_FullAB_Rollback.bin (\(AppModel.stockAsset.expectedSize) B)"
             : "未内置原厂回滚包，请从本地导入固件")
-        log(AppModel.hasBundledTheme
-            ? "内置主题: eva_system01.ntm (376704 B, EVA 10 程序原生自绘)"
-            : "未内置 eva_system01.ntm，请从本地导入主题")
+        if AppModel.availableBuiltinThemes.isEmpty {
+            log("未内置主题包，请在「导入 .ntm」或 Documents 目录导入主题")
+        } else {
+            for theme in AppModel.availableBuiltinThemes {
+                log("内置主题: \(theme.rawValue).ntm (\(theme.title))")
+            }
+        }
     }
 
     // MARK: - Logging
@@ -488,7 +516,7 @@ final class AppModel: ObservableObject {
         switch choice {
         case .mios:
             let data = try loadBundled(AppModel.miosAsset)
-            return (data, "米系 mios-tft v1.5.0")
+            return (data, "米系 mios-tft v1.6.0")
         case .stock:
             let data = try loadBundled(AppModel.stockAsset)
             return (data, "原厂 2.5.15 回滚包")
@@ -706,7 +734,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func uploadTheme(useBuiltIn: Bool) {
+    func uploadTheme(builtinTheme: BuiltinTheme? = nil) {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy else { return }
         themeBusy = true
@@ -716,12 +744,12 @@ final class AppModel: ObservableObject {
             do {
                 let data: [UInt8]
                 let label: String
-                if useBuiltIn {
-                    guard let url = AppModel.bundledURL("eva_system01", "ntm") else {
-                        throw NinebotError.validation("内置 EVA 主题缺失，请改用本地主题导入")
+                if let theme = builtinTheme {
+                    guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+                        throw NinebotError.validation("内置 \(theme.title) 主题缺失，请改用本地主题导入")
                     }
                     data = [UInt8](try Data(contentsOf: url))
-                    label = "EVA 战术蜂窝 (eva_system01.ntm)"
+                    label = theme.fileLabel
                 } else {
                     guard let data0 = self.importedThemeData, let name = self.importedThemeName else {
                         throw NinebotError.validation("请先选择本地 .ntm 主题包")
